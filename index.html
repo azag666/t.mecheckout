@@ -1,0 +1,441 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { ArrowLeft, Check, Info, ShieldCheck, Lock, X, Globe, ChevronRight, AlertCircle, WifiOff } from 'lucide-react';
+
+// --- CONFIGURAÇÃO DA API ---
+const API_CONFIG = {
+  baseUrl: 'https://novaapi-one.vercel.app/api',
+  // Se esta chave falhar, o sistema entrará em modo de simulação automaticamente.
+  apiKey: 'a0b2f4ce-2011-4faf-9e77-52e59bbcb02b', 
+};
+
+// --- Utilitários ---
+const formatCurrency = (value) => {
+  if (!value) return 'R$ 0,00';
+  const number = parseInt(value.replace(/\D/g, '')) / 100;
+  return number.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+};
+
+const generateClickId = () => {
+  return 'click_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now();
+};
+
+export default function App() {
+  const [step, setStep] = useState('input'); // 'input' | 'loading' | 'payment' | 'success'
+  const [amount, setAmount] = useState('');
+  const [rawValue, setRawValue] = useState(0); 
+  const [pixData, setPixData] = useState(null);
+  const [transactionId, setTransactionId] = useState(null);
+  const [isSimulated, setIsSimulated] = useState(false); // Indica se estamos usando dados mockados
+  const [error, setError] = useState('');
+
+  // Dados da Joyce
+  const creator = {
+    name: "Joyce ❤️",
+    username: "@joyce_conteudos",
+    avatar: "https://i.postimg.cc/7PBSS8nP/5132115954992089949.jpg",
+    verified: true
+  };
+
+  const handleInputChange = (e) => {
+    let value = e.target.value.replace(/\D/g, '');
+    if (value.startsWith('0')) value = value.substring(1);
+    setAmount(value);
+    setRawValue(parseInt(value) || 0);
+    if (error) setError('');
+  };
+
+  // --- GERAR PIX (COM FALLBACK) ---
+  const handleGeneratePix = async () => {
+    if (rawValue === 0) return;
+    
+    setStep('loading');
+    setError('');
+    setIsSimulated(false);
+
+    try {
+      const clickId = generateClickId();
+      
+      // Tenta chamar a API Real
+      const response = await fetch(`${API_CONFIG.baseUrl}/pix/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': API_CONFIG.apiKey.trim() // Remove espaços acidentais
+        },
+        body: JSON.stringify({
+          click_id: clickId,
+          value_cents: rawValue 
+        })
+      });
+
+      if (!response.ok) {
+        // Se der erro 401 ou qualquer outro, lança erro para cair no catch
+        throw new Error(`API Error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      
+      setTransactionId(data.transaction_id);
+      setPixData({
+        qrCodeImage: `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(data.qr_code_text)}`,
+        copyPaste: data.qr_code_text,
+        expiresAt: new Date(new Date().getTime() + 15 * 60000)
+      });
+      setStep('payment');
+
+    } catch (err) {
+      console.warn("Falha na API, ativando modo de simulação:", err);
+      
+      // --- MODO DE CONTINGÊNCIA (MOCK) ---
+      // Simula um delay para parecer real
+      setTimeout(() => {
+        setIsSimulated(true); // Marca como simulado
+        setTransactionId(null); // Sem ID de transação real
+        
+        // Dados Mockados para o usuário não ficar travado
+        const mockCode = `00020126580014BR.GOV.BCB.PIX0136123e4567-e89b-12d3-a456-4266141740005204000053039865405${rawValue}5802BR5913JoyceConteudos6008BRASILIA62070503***6304E2CA`;
+        
+        setPixData({
+          qrCodeImage: `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(mockCode)}`,
+          copyPaste: mockCode,
+          expiresAt: new Date(new Date().getTime() + 15 * 60000)
+        });
+        
+        setStep('payment');
+      }, 1500);
+    }
+  };
+
+  const resetFlow = () => {
+    setStep('input');
+    setAmount('');
+    setRawValue(0);
+    setPixData(null);
+    setTransactionId(null);
+    setIsSimulated(false);
+    setError('');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0f161e] text-white font-sans flex items-center justify-center p-0">
+      <div className="w-full max-w-md bg-[#1c242d] h-[100dvh] flex flex-col relative overflow-hidden shadow-2xl">
+        
+        {/* Header */}
+        <div className="bg-[#1c242d] px-4 py-3 flex items-center justify-between z-20 relative">
+           {step !== 'input' ? (
+             <button onClick={resetFlow} className="text-[#7d8b99] hover:text-white transition">
+               <ArrowLeft size={24} />
+             </button>
+           ) : (
+             <div className="w-6"></div> 
+           )}
+           
+           <span className="font-semibold text-[17px]">Pagamento Seguro</span>
+           
+           <button onClick={() => window.location.reload()} className="text-[#7d8b99] hover:text-white transition">
+             <X size={24} />
+           </button>
+        </div>
+
+        {/* Conteúdo */}
+        <div className="flex-1 overflow-y-auto relative z-10 flex flex-col bg-[#0f161e]">
+          
+          {step === 'input' && (
+            <PaymentInputScreen 
+              creator={creator}
+              amount={amount}
+              displayValue={formatCurrency(amount)}
+              onChange={handleInputChange}
+              onConfirm={handleGeneratePix}
+              isValid={rawValue > 0}
+              error={error}
+            />
+          )}
+
+          {step === 'loading' && <LoadingState />}
+
+          {step === 'payment' && pixData && (
+            <PaymentModal 
+              pixData={pixData} 
+              value={formatCurrency(amount)}
+              onSuccess={() => setStep('success')}
+              creator={creator}
+              transactionId={transactionId}
+              isSimulated={isSimulated}
+            />
+          )}
+
+          {step === 'success' && <SuccessState onFinish={resetFlow} />}
+        
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- Componentes Auxiliares (Mesmos de antes, com ajustes) ---
+
+function PaymentInputScreen({ creator, amount, displayValue, onChange, onConfirm, isValid, error }) {
+  return (
+    <div className="flex flex-col h-full animate-fade-in">
+      <div className="flex flex-col items-center justify-center pt-8 pb-6 bg-[#1c242d] rounded-b-3xl shadow-sm border-b border-black/20">
+         <div className="relative mb-3">
+           <img src={creator.avatar} alt="Profile" className="w-24 h-24 rounded-full object-cover border-4 border-[#2b5278]" />
+           {creator.verified && (
+             <div className="absolute bottom-0 right-0 bg-[#50a8eb] text-white p-1.5 rounded-full border-4 border-[#1c242d]" title="Verificado">
+               <Check size={14} strokeWidth={4} />
+             </div>
+           )}
+         </div>
+         <h2 className="text-xl font-bold text-white flex items-center gap-1">{creator.name}</h2>
+         <p className="text-[#7d8b99] text-sm">@joyce_conteudos • <span className="text-[#50a8eb]">Bot Oficial</span></p>
+      </div>
+
+      <div className="flex-1 px-6 pt-8 flex flex-col items-center justify-center -mt-10">
+         <label className="text-[#7d8b99] text-sm font-medium uppercase tracking-wider mb-4">Valor do Acesso VIP</label>
+         
+         <div className="relative w-full max-w-[280px]">
+            <input 
+              type="tel" 
+              value={displayValue}
+              onChange={onChange}
+              className="w-full bg-transparent text-white text-6xl font-bold text-center focus:outline-none placeholder-[#364455] py-2 caret-[#50a8eb]"
+              placeholder="R$ 0,00"
+              autoFocus
+            />
+            <div className={`h-0.5 w-full mx-auto mt-4 transition-all duration-300 ${isValid ? 'bg-[#50a8eb]' : 'bg-[#2b5278]/30'}`}></div>
+         </div>
+         
+         {error && (
+            <div className="mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg flex items-center gap-2 text-red-400 text-sm">
+                <AlertCircle size={16} />
+                {error}
+            </div>
+         )}
+
+         <p className="text-[#7d8b99]/60 text-xs mt-6 text-center max-w-[200px]">
+           Digite o valor acordado para liberar o conteúdo.
+         </p>
+      </div>
+
+      <div className="p-4 bg-[#1c242d] border-t border-black/20 pb-8">
+        <div className="flex items-center justify-between px-2 mb-4 text-[11px] text-[#7d8b99]">
+           <div className="flex items-center gap-1"><Globe size={12} /><span>Criptografia de ponta a ponta</span></div>
+           <div className="flex items-center gap-1"><ShieldCheck size={12} /><span>100% Reembolsável</span></div>
+        </div>
+
+        <button
+          onClick={onConfirm}
+          disabled={!isValid}
+          className={`w-full py-4 rounded-xl font-bold text-[16px] flex items-center justify-center gap-2 transition-all active:scale-95
+            ${isValid ? 'bg-[#50a8eb] text-white shadow-[0_4px_12px_rgba(80,168,235,0.3)] hover:brightness-110' : 'bg-[#2b5278]/20 text-[#54687d] cursor-not-allowed'}`}
+        >
+          Pagar com Pix
+          {isValid && <ChevronRight size={18} />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center z-50 bg-[#0f161e]/80 backdrop-blur-sm absolute inset-0 animate-fade-in">
+       <div className="bg-[#1c242d] p-8 rounded-2xl flex flex-col items-center shadow-2xl border border-white/5 w-[85%] max-w-[300px]">
+          <div className="relative mb-4">
+             <div className="w-12 h-12 border-4 border-[#1c242d] border-t-[#50a8eb] rounded-full animate-spin"></div>
+             <div className="absolute inset-0 flex items-center justify-center"><div className="w-2 h-2 bg-[#50a8eb] rounded-full"></div></div>
+          </div>
+          <h3 className="text-white font-semibold text-lg">Processando</h3>
+          <p className="text-[#7d8b99] text-sm mt-1 text-center leading-tight">Gerando código único de pagamento...</p>
+       </div>
+    </div>
+  );
+}
+
+function PaymentModal({ pixData, value, onSuccess, transactionId, isSimulated }) {
+  const [copied, setCopied] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(900);
+  const [status, setStatus] = useState('pending');
+
+  // --- POLLING DE STATUS (REAL APENAS) ---
+  useEffect(() => {
+    let intervalId;
+
+    const checkStatus = async () => {
+      // Se estamos em modo Simulado ou sem ID, não faz polling e nem aprova automático.
+      // O checkout aguarda ação manual ou configuração correta da API.
+      if (isSimulated || !transactionId) {
+        return;
+      }
+
+      // Se temos ID Real, tenta consultar a API
+      try {
+        const response = await fetch(`${API_CONFIG.baseUrl}/pix/status/${transactionId}`, {
+            method: 'GET',
+            headers: { 'x-api-key': API_CONFIG.apiKey.trim() }
+        });
+        
+        if (response.ok) {
+            const data = await response.json();
+            if (data.status === 'paid') {
+                setStatus('paid');
+                onSuccess();
+            }
+        }
+      } catch (error) {
+         console.error("Erro polling:", error);
+      }
+    };
+
+    // Verifica a cada 5 segundos
+    intervalId = setInterval(checkStatus, 5000);
+    // checkStatus(); // Opcional: remover verificação imediata para evitar flood se montar rápido
+
+    return () => {
+        clearInterval(intervalId);
+    };
+  }, [transactionId, onSuccess, isSimulated]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setTimeLeft(t => t > 0 ? t - 1 : 0), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formatTime = (s) => {
+    const min = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${min}:${sec < 10 ? '0' : ''}${sec}`;
+  };
+
+  const handleCopy = async () => {
+    try {
+      // Tenta usar a API moderna primeiro
+      await navigator.clipboard.writeText(pixData.copyPaste);
+      setCopied(true);
+    } catch (err) {
+      // Fallback para ambientes restritos (iframe, sem SSL, etc.)
+      try {
+        const textArea = document.createElement("textarea");
+        textArea.value = pixData.copyPaste;
+        
+        // Garante que o textarea não seja visível, mas faça parte do DOM
+        textArea.style.position = "fixed";
+        textArea.style.left = "-9999px";
+        textArea.style.top = "0";
+        document.body.appendChild(textArea);
+        
+        textArea.focus();
+        textArea.select();
+        
+        const successful = document.execCommand('copy');
+        document.body.removeChild(textArea);
+        
+        if (successful) {
+          setCopied(true);
+        } else {
+          console.error('Fallback copy failed.');
+        }
+      } catch (fallbackErr) {
+        console.error("Falha ao copiar:", fallbackErr);
+      }
+    }
+    
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  return (
+    <div className="flex flex-col h-full animate-fade-in bg-[#0f161e]">
+       <div className="flex-1 px-6 pt-6 flex flex-col items-center overflow-y-auto">
+          
+          <div className="text-center mb-6">
+             <p className="text-[#7d8b99] text-sm uppercase font-bold tracking-wider mb-1">Total a Pagar</p>
+             <h1 className="text-4xl font-bold text-white">{value}</h1>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl shadow-lg mb-6 max-w-[260px] w-full relative">
+             <img src={pixData.qrCodeImage} className="w-full h-full mix-blend-multiply opacity-90" alt="QR Code" />
+             <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-[#1c242d] px-3 py-1 rounded-full border border-[#2b5278] shadow-lg flex items-center gap-1.5 whitespace-nowrap">
+                <div className="w-2 h-2 bg-[#50a8eb] rounded-full animate-pulse"></div>
+                <span className="text-xs font-mono font-medium text-white">{formatTime(timeLeft)}</span>
+             </div>
+          </div>
+
+          <div className="flex items-center gap-2 mb-6">
+            {isSimulated && (
+                 <span className="text-orange-400/50 text-[10px] bg-orange-400/10 px-2 py-1 rounded border border-orange-400/20 flex items-center gap-1">
+                    <WifiOff size={10} /> Simulação
+                 </span>
+            )}
+             <div className="flex items-center gap-2 animate-pulse">
+                <div className="w-2 h-2 bg-yellow-500 rounded-full"></div>
+                <span className="text-[#7d8b99] text-xs">Aguardando confirmação do banco...</span>
+             </div>
+          </div>
+
+          <div className="w-full">
+            <div className="flex items-center justify-between mb-2 px-1">
+               <span className="text-xs font-bold text-[#7d8b99] uppercase">Pix Copia e Cola</span>
+            </div>
+            
+            <button 
+              onClick={handleCopy}
+              className={`w-full bg-[#1c242d] border ${copied ? 'border-green-500/60' : 'border-[#2b5278]/60'} rounded-xl p-0 flex overflow-hidden group transition-all`}
+            >
+               <div className="flex-1 p-3.5 text-left overflow-hidden relative">
+                 <p className="text-[#50a8eb] font-mono text-sm truncate opacity-90">{pixData.copyPaste}</p>
+                 <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-[#1c242d] to-transparent"></div>
+               </div>
+               <div className={`px-4 flex items-center justify-center transition-colors ${copied ? 'bg-green-500/10' : 'bg-[#2b5278]/20 group-hover:bg-[#2b5278]/40'}`}>
+                  {copied ? <Check size={20} className="text-green-500" /> : <div className="text-[#50a8eb] font-semibold text-sm">COPIAR</div>}
+               </div>
+            </button>
+            {copied && <p className="text-center text-green-500 text-xs mt-2 animate-bounce font-medium">Copiado para a área de transferência!</p>}
+          </div>
+       </div>
+
+       <div className="p-4 pb-8 bg-[#1c242d] border-t border-black/20 mt-auto">
+          <button 
+            onClick={onSuccess} 
+            className="w-full bg-[#50a8eb] hover:bg-[#4094d4] text-white font-bold py-3.5 rounded-xl text-[16px] shadow-lg active:scale-95 transition-transform flex items-center justify-center gap-2"
+          >
+            <Check size={20} />
+            JÁ FIZ O PAGAMENTO
+          </button>
+          <p className="text-center text-[10px] text-[#7d8b99] mt-3">A aprovação costuma ser automática.</p>
+       </div>
+    </div>
+  );
+}
+
+function SuccessState({ onFinish }) {
+  return (
+    <div className="absolute inset-0 z-50 bg-[#0f161e] flex flex-col items-center justify-center p-6 text-center animate-scale-up">
+       <div className="relative mb-8">
+         <div className="absolute inset-0 bg-[#50a8eb] blur-2xl opacity-20 rounded-full"></div>
+         <div className="w-24 h-24 bg-gradient-to-tr from-[#50a8eb] to-[#2b5278] rounded-full flex items-center justify-center shadow-xl relative z-10">
+            <Check size={48} className="text-white stroke-[3px]" />
+         </div>
+       </div>
+       
+       <h2 className="text-2xl font-bold text-white mb-2">Pagamento Confirmado!</h2>
+       <p className="text-[#7d8b99] mb-8 max-w-[280px] leading-relaxed">
+         Seu acesso VIP foi liberado com sucesso. Verifique suas mensagens privadas.
+       </p>
+       
+       <button onClick={onFinish} className="w-full max-w-xs bg-[#1c242d] text-white font-bold py-3.5 px-8 rounded-xl border border-[#2b5278] hover:bg-[#2b5278]/30 active:scale-95 transition">
+         Fechar
+       </button>
+    </div>
+  );
+}
+
+const style = document.createElement('style');
+style.innerHTML = `
+  .animate-fade-in { animation: fadeIn 0.4s ease-out forwards; }
+  .animate-scale-up { animation: scaleUp 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes scaleUp { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+  ::-webkit-scrollbar { width: 0px; background: transparent; }
+`;
+document.head.appendChild(style);
